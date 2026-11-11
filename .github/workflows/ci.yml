@@ -1,0 +1,76 @@
+# Integración continua del SMV (práctica XP): cada push compila y ejecuta las pruebas.
+# La rama principal debe permanecer siempre en verde.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pruebas:
+    name: Compilación, pruebas unitarias y de aceptación
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Verificación de tipos
+        run: npm run typecheck
+      - name: Compilación (servicio y panel)
+        run: npm run build
+      - name: Pruebas unitarias y de aceptación (HU-01 a HU-04)
+        run: npm test
+
+  integracion:
+    name: Integración con Mosquitto y PostgreSQL
+    runs-on: ubuntu-latest
+    needs: pruebas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: smv
+          POSTGRES_PASSWORD: smv
+          POSTGRES_DB: smv
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U smv -d smv" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Broker Mosquitto
+        run: |
+          docker run -d --name mosquitto -p 1883:1883 \
+            -v "$PWD/infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+            eclipse-mosquitto:2
+      - name: Esquema de base de datos
+        run: psql "postgres://smv:smv@localhost:5432/smv" -v ON_ERROR_STOP=1 -f infra/db/init.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Pruebas de integración
+        env:
+          DATABASE_URL: postgres://smv:smv@localhost:5432/smv
+          MQTT_URL: mqtt://localhost:1883
+        run: npm run test:integracion
+
+  e2e:
+    name: Aceptación en navegador (panel)
+    runs-on: ubuntu-latest
+    needs: pruebas
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidencia-panel
+          path: pruebas/e2e/evidencia-panel.png

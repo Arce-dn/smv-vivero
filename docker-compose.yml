@@ -1,0 +1,53 @@
+# Despliegue del SMV — Release 1 (ASR-8: un solo comando)
+#   docker compose up --build
+# Panel: http://localhost:3000
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports: ["1883:1883"]
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-datos:/mosquitto/data
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: smv
+      POSTGRES_PASSWORD: smv
+      POSTGRES_DB: smv
+    ports: ["5432:5432"]
+    volumes:
+      - ./infra/db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - pg-datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smv -d smv"]
+      interval: 3s
+      retries: 20
+
+  servicio-central:
+    build: .
+    command: ["node", "dist/central/main.js"]
+    environment:
+      MQTT_URL: mqtt://mosquitto:1883
+      DATABASE_URL: postgres://smv:smv@postgres:5432/smv
+      PUERTO: "3000"
+      DIR_PANEL: /app/panel/dist
+    ports: ["3000:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    restart: unless-stopped
+
+  simulador:
+    build: .
+    command: ["node", "dist/simulador/main.js"]
+    environment:
+      MQTT_URL: mqtt://mosquitto:1883
+      ZONAS: A,B,C
+      INTERVALO_MS: "5000"
+    depends_on: [mosquitto]
+    restart: unless-stopped
+
+volumes:
+  mosquitto-datos:
+  pg-datos:

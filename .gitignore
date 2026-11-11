@@ -1,0 +1,6 @@
+node_modules/
+dist/
+panel/dist/
+pruebas/e2e/evidencia-panel.png
+*.log
+.env

@@ -1,0 +1,107 @@
+▶ HU-01 Publicación de lecturas vía MQTT
+  ✔ CA-01.1 un nodo publica una lectura por variable en vivero/{zona}/{variable}/lectura con QoS 1 (3.496859ms)
+  ✔ CA-01.2 cada mensaje cumple el contrato JSON {id, valor, unidad, ts, seq} con seq creciente (0.660905ms)
+  ✔ CA-01.3 el servicio central recibe y acepta las lecturas publicadas (0.267956ms)
+  ✔ CA-01.4 si el enlace cae, el nodo retiene las lecturas y las entrega al reconectar sin pérdida (0.204008ms)
+✔ HU-01 Publicación de lecturas vía MQTT (12.89835ms)
+▶ HU-02 Persistencia de lecturas
+  ✔ CA-02.1 toda lectura válida se guarda con zona, variable, dispositivo, valor, unidad, seq y ambos timestamps (16.222583ms)
+  ✔ CA-02.2 una lectura duplicada (mismo dispositivo y seq, reentrega QoS 1) se guarda una sola vez (8.884167ms)
+  ✔ CA-02.3 un mensaje inválido se descarta y la ingesta continúa con los siguientes (0.64107ms)
+  ✔ CA-02.4 el historial se consulta por zona y variable, del más reciente al más antiguo, con límite (4.424057ms)
+  ✔ CA-02.5 (ASR-2) con 20 sensores y duplicados inyectados se persiste el 100 % sin duplicados (35.696776ms)
+✔ HU-02 Persistencia de lecturas (73.219246ms)
+▶ HU-03 Panel en tiempo real por zonas
+  ✔ CA-03.1 el panel obtiene las zonas y variables a mostrar y el último valor de cada una (26.053908ms)
+  ✔ CA-03.2 una nueva lectura llega al panel por WebSocket sin recargar, en ≤ 2 s (18.526421ms)
+  ✔ CA-03.3 cada lectura indica su estado (normal, bajo, alto, sin umbral) según el umbral (52.733102ms)
+  ✔ CA-03.4 un panel que se reconecta recupera el estado actual por REST (3.832113ms)
+  ✔ CA-03.5 (ASR-7) sin ningún panel conectado la ingesta y la persistencia siguen operando (10.493917ms)
+✔ HU-03 Panel en tiempo real por zonas (123.023028ms)
+▶ HU-04 Configuración de umbrales por zona y variable
+  ✔ CA-04.1 el operador define mínimo y máximo para una zona y variable y queda guardado (45.388965ms)
+  ✔ CA-04.2 se rechazan datos inválidos con un mensaje claro y sin modificar el umbral vigente (21.770922ms)
+  ✔ CA-04.3 el cambio de umbral se refleja de inmediato en el estado mostrado en el panel (24.633623ms)
+  ✔ CA-04.4 las lecturas siguientes se evalúan con el umbral nuevo (16.579339ms)
+✔ HU-04 Configuración de umbrales por zona y variable (118.825757ms)
+▶ E2E — panel en tiempo real con umbrales
+  ✔ muestra una tarjeta por zona con los valores recibidos (16.382325ms)
+  ✔ actualiza el valor sin recargar cuando llega una lectura nueva (≤ 2 s) (20.106832ms)
+  ✔ al guardar un umbral desde el formulario el estado cambia a "Alto" (167.968402ms)
+  ✔ rechaza en el formulario un mínimo mayor que el máximo (66.246468ms)
+✔ E2E — panel en tiempo real con umbrales (560.877391ms)
+﹣ Integración: Mosquitto + PostgreSQL (0.45166ms) # requiere DATABASE_URL y MQTT_URL
+▶ Contrato de tópicos MQTT
+  ✔ construye el tópico vivero/{zona}/{variable}/lectura (0.523153ms)
+  ✔ extrae zona y variable de un tópico válido (0.632365ms)
+  ✔ rechaza tópicos fuera de contrato (0.159749ms)
+  ✔ aplica comodines + y # como MQTT (0.218321ms)
+  ✔ el bus en memoria rechaza publicaciones cuando el enlace está caído (0.311118ms)
+✔ Contrato de tópicos MQTT (2.638606ms)
+▶ Lógica del panel
+  ✔ una lectura nueva reemplaza el valor mostrado de su zona y variable (0.596746ms)
+  ✔ una lectura tardía (almacenar y reenviar) no sobrescribe a una más reciente (0.11344ms)
+  ✔ al cambiar un umbral se reevalúa el estado de la lectura mostrada (0.094995ms)
+  ✔ valida el formulario de umbrales antes de enviar (0.221675ms)
+  ✔ formatea el tiempo transcurrido (0.1225ms)
+✔ Lógica del panel (1.898191ms)
+▶ Receptor idempotente
+  ✔ persiste una lectura nueva (0.989709ms)
+  ✔ descarta un duplicado (mismo dispositivo y seq) usando la caché (0.151162ms)
+  ✔ descarta un duplicado aunque la caché se haya vaciado (garantía de la BD) (0.104048ms)
+  ✔ el mismo seq de dispositivos distintos no es duplicado (0.180531ms)
+  ✔ un nodo reiniciado (seq vuelve a 1 con otro ts) no se confunde con un duplicado (0.116923ms)
+  ✔ la caché está acotada y no crece sin límite (0.236046ms)
+✔ Receptor idempotente (2.605351ms)
+▶ Generador de lecturas
+  ✔ produce valores dentro de rangos realistas durante 1000 ciclos (1.60949ms)
+  ✔ es reproducible con la misma semilla (0.456467ms)
+✔ Generador de lecturas (2.683323ms)
+▶ Nodo simulado
+  ✔ asigna un id de dispositivo por zona y variable (0.13407ms)
+  ✔ numera las lecturas con seq creciente por dispositivo (0.99383ms)
+  ✔ retiene lecturas en búfer si el enlace cae y las reenvía en orden al reconectar (0.341074ms)
+  ✔ el búfer local está acotado (descarta la lectura más antigua) (1.019096ms)
+✔ Nodo simulado (2.656606ms)
+▶ Generador — valores forzados
+  ✔ fijar() fuerza solo el próximo valor de la variable (0.2231ms)
+✔ Generador — valores forzados (0.360262ms)
+▶ Evaluación de estado frente al umbral
+  ✔ clasifica bajo, normal y alto (límites incluidos como normales) (0.396576ms)
+  ✔ sin umbral configurado devuelve sin_umbral (0.07834ms)
+✔ Evaluación de estado frente al umbral (0.994183ms)
+▶ Servicio de umbrales
+  ✔ guarda un umbral válido, acepta números como texto y emite evento (1.009406ms)
+  ✔ actualiza (no duplica) el umbral de la misma zona y variable (0.175436ms)
+  ✔ rechaza mínimo igual al máximo con un mensaje claro (0.475979ms)
+  ✔ rechaza mínimo mayor al máximo con un mensaje claro (0.094567ms)
+  ✔ rechaza valores no numéricos con un mensaje claro (0.181095ms)
+  ✔ rechaza valor vacío con un mensaje claro (0.145274ms)
+  ✔ rechaza zona inexistente con un mensaje claro (0.167047ms)
+  ✔ rechaza variable inexistente con un mensaje claro (0.15508ms)
+  ✔ rechaza fuera del rango físico con un mensaje claro (0.092847ms)
+✔ Servicio de umbrales (2.763815ms)
+▶ Filtro de validación y normalización
+  ✔ acepta una lectura que cumple el contrato y conserva ambos timestamps (1.326837ms)
+  ✔ normaliza °F a °C (0.191368ms)
+  ✔ rechaza: JSON mal formado (0.091118ms)
+  ✔ rechaza: sin id (0.089962ms)
+  ✔ rechaza: valor no numérico (0.061685ms)
+  ✔ rechaza: seq negativo (0.068011ms)
+  ✔ rechaza: seq decimal (0.05142ms)
+  ✔ rechaza: ts no ISO (0.081791ms)
+  ✔ rechaza: unidad no admitida (0.161807ms)
+  ✔ rechaza: valor fuera de rango físico (0.181041ms)
+  ✔ rechaza: zona no registrada (0.056192ms)
+  ✔ rechaza: variable no registrada (0.038513ms)
+  ✔ rechaza: tópico fuera de contrato (0.036614ms)
+  ✔ acepta una variable nueva agregada solo por configuración (ASR-5) (0.114914ms)
+✔ Filtro de validación y normalización (3.405845ms)
+ℹ tests 70
+ℹ suites 15
+ℹ pass 70
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2880.58167
