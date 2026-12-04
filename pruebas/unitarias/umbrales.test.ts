@@ -17,7 +17,7 @@ const crear = () => {
 };
 
 describe('Evaluación de estado frente al umbral', () => {
-  const u = { zona: 'A', variable: 'humedad', minimo: 50, maximo: 80, actualizado: '' };
+  const u = { zona: 'A', variable: 'humedad', minimo: 50, maximo: 80, histeresis: 0, actualizado: '' };
   it('clasifica bajo, normal y alto (límites incluidos como normales)', () => {
     assert.equal(evaluarEstado(49.9, u), 'bajo');
     assert.equal(evaluarEstado(50, u), 'normal');

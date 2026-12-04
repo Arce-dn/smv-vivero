@@ -9,6 +9,12 @@ import { coincideTopico } from '../compartido/bus.js';
 export class BusMqtt implements BusMensajes {
   private cliente!: import('mqtt').MqttClient;
   private manejadores: { patron: string; manejador: ManejadorMensaje }[] = [];
+  /**
+   * Mensajes que el broker entrega antes de que exista un manejador para ellos: con sesión
+   * persistente, los QoS 1 encolados mientras el servicio estaba caído llegan apenas se
+   * conecta, antes de que los módulos se suscriban. Se guardan y se entregan al suscribirse.
+   */
+  private sinManejador: { topico: string; payload: string }[] = [];
 
   private constructor() {}
 
@@ -29,12 +35,17 @@ export class BusMqtt implements BusMensajes {
         : undefined,
     });
     bus.cliente.on('message', (topico: string, payload: Buffer) => {
+      const texto = payload.toString('utf8');
+      let entregado = false;
       for (const h of bus.manejadores) {
         if (coincideTopico(h.patron, topico)) {
-          Promise.resolve(h.manejador(topico, payload.toString('utf8'))).catch((e) =>
-            console.error('[mqtt] error en manejador:', e),
-          );
+          entregado = true;
+          Promise.resolve(h.manejador(topico, texto)).catch((e) => console.error('[mqtt] error en manejador:', e));
         }
+      }
+      if (!entregado) {
+        bus.sinManejador.push({ topico, payload: texto });
+        if (bus.sinManejador.length > 50_000) bus.sinManejador.shift();
       }
     });
     bus.cliente.on('error', (e: Error) => console.error('[mqtt] error:', e.message));
@@ -52,11 +63,24 @@ export class BusMqtt implements BusMensajes {
     );
   }
 
-  suscribir(patron: string, manejador: ManejadorMensaje): Promise<void> {
+  async suscribir(patron: string, manejador: ManejadorMensaje): Promise<void> {
     this.manejadores.push({ patron, manejador });
-    return new Promise((ok, mal) =>
+    const previos = this.sinManejador.filter((m) => coincideTopico(patron, m.topico));
+    this.sinManejador = this.sinManejador.filter((m) => !coincideTopico(patron, m.topico));
+    for (const m of previos) {
+      await Promise.resolve(manejador(m.topico, m.payload)).catch((e) => console.error('[mqtt] error en manejador:', e));
+    }
+    await new Promise<void>((ok, mal) =>
       this.cliente.subscribe(patron, { qos: 1 }, (e?: Error | null) => (e ? mal(e) : ok())),
     );
+  }
+
+  /** Ejecuta fn cada vez que el cliente se reconecta (p. ej., para volver a anunciar "online"). */
+  alReconectar(fn: () => unknown): void {
+    // Se registra después de la conexión inicial: cada 'connect' posterior es una reconexión.
+    this.cliente.on('connect', () => {
+      Promise.resolve(fn()).catch((e) => console.error('[mqtt] error al reconectar:', e));
+    });
   }
 
   estaConectado(): boolean {

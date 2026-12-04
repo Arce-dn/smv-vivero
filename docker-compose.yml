@@ -1,19 +1,28 @@
-# Despliegue del SMV — Release 1 (ASR-8: un solo comando)
+# Despliegue del SMV — Release 2 (ASR-8: un solo comando)
 #   docker compose up --build
-# Panel: http://localhost:3000
+# Panel: http://localhost:3000   ·   Consumidor webhook de ejemplo: http://localhost:4000
+# Las claves se toman de un archivo .env (ver .env.example); si no existe se usan las de demostración.
 services:
   mosquitto:
     image: eclipse-mosquitto:2
+    entrypoint: ["/bin/sh", "/mosquitto/config/iniciar.sh"]
+    environment:
+      MQTT_CLAVE_CENTRAL: ${MQTT_CLAVE_CENTRAL:-central-demo-2026}
+      MQTT_CLAVE_NODOS: ${MQTT_CLAVE_NODOS:-nodos-demo-2026}
+      ZONAS: "A B C"
     ports: ["1883:1883"]
     volumes:
       - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./infra/mosquitto/acl:/mosquitto/config/acl:ro
+      - ./infra/mosquitto/iniciar.sh:/mosquitto/config/iniciar.sh:ro
       - mosquitto-datos:/mosquitto/data
+    restart: unless-stopped
 
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: smv
-      POSTGRES_PASSWORD: smv
+      POSTGRES_PASSWORD: ${POSTGRES_CLAVE:-smv}
       POSTGRES_DB: smv
     ports: ["5432:5432"]
     volumes:
@@ -23,19 +32,31 @@ services:
       test: ["CMD-SHELL", "pg_isready -U smv -d smv"]
       interval: 3s
       retries: 20
+    restart: unless-stopped
 
   servicio-central:
     build: .
     command: ["node", "dist/central/main.js"]
     environment:
       MQTT_URL: mqtt://mosquitto:1883
-      DATABASE_URL: postgres://smv:smv@postgres:5432/smv
+      MQTT_USUARIO: servicio-central
+      MQTT_CLAVE: ${MQTT_CLAVE_CENTRAL:-central-demo-2026}
+      DATABASE_URL: postgres://smv:${POSTGRES_CLAVE:-smv}@postgres:5432/smv
       PUERTO: "3000"
       DIR_PANEL: /app/panel/dist
+      DIR_BUZON: /app/buzon
+      RUTA_ESQUEMA: /app/infra/db/init.sql
+      TOKEN_OPERADOR: ${TOKEN_OPERADOR:-vivero2026}
     ports: ["3000:3000"]
+    volumes:
+      - buzon:/app/buzon
     depends_on:
       postgres: { condition: service_healthy }
       mosquitto: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      retries: 6
     restart: unless-stopped
 
   simulador:
@@ -43,11 +64,21 @@ services:
     command: ["node", "dist/simulador/main.js"]
     environment:
       MQTT_URL: mqtt://mosquitto:1883
+      MQTT_CLAVE_NODOS: ${MQTT_CLAVE_NODOS:-nodos-demo-2026}
       ZONAS: A,B,C
       INTERVALO_MS: "5000"
     depends_on: [mosquitto]
     restart: unless-stopped
 
+  consumidor-webhook:
+    build: .
+    command: ["node", "dist/consumidor/main.js"]
+    environment:
+      PUERTO: "4000"
+    ports: ["4000:4000"]
+    restart: unless-stopped
+
 volumes:
   mosquitto-datos:
   pg-datos:
+  buzon:

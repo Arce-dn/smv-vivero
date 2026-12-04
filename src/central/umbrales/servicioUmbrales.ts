@@ -8,6 +8,7 @@ export interface SolicitudUmbral {
   variable: unknown;
   minimo: unknown;
   maximo: unknown;
+  histeresis?: unknown;
 }
 
 /** Clasifica un valor respecto al umbral configurado (usado por el panel, HU-03/HU-04). */
@@ -18,7 +19,10 @@ export function evaluarEstado(valor: number, umbral: Umbral | undefined): Estado
   return 'normal';
 }
 
-/** Configuración de umbrales por zona y variable (HU-04). Reglas declarativas, decisión D5. */
+/**
+ * Configuración de umbrales por zona y variable (HU-04). Reglas declarativas, decisión D5.
+ * En Release 2 cada umbral incluye su banda de histéresis (HU-05).
+ */
 export class ServicioUmbrales {
   constructor(
     private readonly repositorio: RepositorioUmbrales,
@@ -26,6 +30,11 @@ export class ServicioUmbrales {
     private readonly eventos: BusEventos,
     private readonly reloj: () => Date = () => new Date(),
   ) {}
+
+  /** Nombre legible de una variable del catálogo (para los mensajes de alerta). */
+  nombreVariable(codigo: string): string {
+    return this.catalogo.variables().find((v) => v.codigo === codigo)?.nombre ?? codigo;
+  }
 
   listar(): Promise<Umbral[]> {
     return this.repositorio.listar();
@@ -54,11 +63,26 @@ export class ServicioUmbrales {
         `Los valores deben estar entre ${def.min} y ${def.max} ${def.unidad}.`,
       );
     }
+    let histeresis: number;
+    if (s.histeresis === undefined || s.histeresis === null || s.histeresis === '') {
+      const previo = await this.repositorio.obtener(s.zona, def.codigo);
+      histeresis = previo?.histeresis ?? Math.round((maximo - minimo) * 0.05 * 10) / 10;
+    } else {
+      const h = aNumero(s.histeresis);
+      if (h === null) throw new ErrorValidacionUmbral('La histéresis debe ser un número.');
+      histeresis = h;
+    }
+    if (histeresis < 0 || histeresis * 2 >= maximo - minimo) {
+      throw new ErrorValidacionUmbral(
+        'La histéresis debe ser mayor o igual que 0 y menor que la mitad de la banda (máximo − mínimo).',
+      );
+    }
     const umbral: Umbral = {
       zona: s.zona,
       variable: def.codigo,
       minimo,
       maximo,
+      histeresis,
       actualizado: this.reloj().toISOString(),
     };
     await this.repositorio.guardar(umbral);

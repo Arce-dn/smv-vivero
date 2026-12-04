@@ -13,10 +13,11 @@ export function crearAleatorio(semilla: number): () => number {
 }
 
 /** Valores iniciales y variación típica por variable, realistas para un vivero. */
-const PERFILES: Record<string, { base: number; paso: number; min: number; max: number }> = {
+/** La deriva modela tendencias físicas: el suelo pierde humedad por evaporación. */
+const PERFILES: Record<string, { base: number; paso: number; min: number; max: number; deriva?: number }> = {
   temperatura: { base: 26, paso: 0.4, min: 15, max: 40 },
   humedad: { base: 65, paso: 1.5, min: 30, max: 95 },
-  humedad_suelo: { base: 45, paso: 1.0, min: 10, max: 80 },
+  humedad_suelo: { base: 45, paso: 1.0, min: 10, max: 80, deriva: -0.3 },
 };
 
 /**
@@ -26,6 +27,7 @@ const PERFILES: Record<string, { base: number; paso: number; min: number; max: n
 export class GeneradorLecturas {
   private actual = new Map<string, number>();
   private forzados = new Map<string, number>();
+  private empujes = new Map<string, number>();
 
   constructor(
     private readonly variables: DefinicionVariable[],
@@ -47,10 +49,17 @@ export class GeneradorLecturas {
       max: def?.max ?? Infinity,
     };
     const previo = this.actual.get(variable) ?? perfil.base;
-    const delta = (this.aleatorio() * 2 - 1) * perfil.paso;
+    const empuje = this.empujes.get(variable) ?? 0;
+    this.empujes.delete(variable);
+    const delta = (this.aleatorio() * 2 - 1) * perfil.paso + (perfil.deriva ?? 0) + empuje;
     const nuevo = Math.min(perfil.max, Math.max(perfil.min, previo + delta));
     this.actual.set(variable, nuevo);
     return Math.round(nuevo * 10) / 10;
+  }
+
+  /** Efecto de un actuador sobre la variable en el próximo ciclo (p. ej., el riego sube la humedad del suelo). */
+  empujar(variable: string, delta: number): void {
+    this.empujes.set(variable, (this.empujes.get(variable) ?? 0) + delta);
   }
 
   /** Fuerza el próximo valor de una variable (demostraciones y pruebas: lectura fuera de umbral). */

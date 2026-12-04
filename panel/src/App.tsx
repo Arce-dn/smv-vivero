@@ -1,228 +1,258 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, conectarEnVivo, type Catalogo } from './api';
-import {
-  aplicarMensaje,
-  clave,
-  estadoInicial,
-  ETIQUETA_ESTADO,
-  haceCuanto,
-  validarUmbral,
-  type EstadoPanel,
-  type LecturaPanel,
-} from './logica';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { alRechazarSesion, api, conectarEnVivo, sesionGuardada, type Catalogo, type Salud, type SesionOperador } from './api';
+import { Contexto, InicioSesion } from './comun';
+import { aplicarMensaje, estadoInicial, estadoVacio, indicadores, tiempoRestante, type EstadoPanel } from './logica';
+import { VistaActuadores } from './vistas/Actuadores';
+import { VistaAlertas } from './vistas/Alertas';
+import { VistaAuditoria } from './vistas/Auditoria';
+import { VistaBuzon } from './vistas/Buzon';
+import { VistaConfiguracion } from './vistas/Configuracion';
+import { VistaResumen } from './vistas/Resumen';
+
+const VISTAS = [
+  { id: 'resumen', nombre: 'Resumen' },
+  { id: 'alertas', nombre: 'Alertas' },
+  { id: 'actuadores', nombre: 'Actuadores y reglas' },
+  { id: 'buzon', nombre: 'Buzón y notificaciones' },
+  { id: 'configuracion', nombre: 'Umbrales e historial' },
+  { id: 'auditoria', nombre: 'Auditoría' },
+] as const;
+type IdVista = (typeof VISTAS)[number]['id'];
+
+const vistaDeHash = (): IdVista => {
+  const h = location.hash.replace(/^#\/?/, '');
+  return (VISTAS.find((v) => v.id === h)?.id ?? 'resumen') as IdVista;
+};
 
 export function App() {
   const [catalogo, setCatalogo] = useState<Catalogo | null>(null);
-  const [estado, setEstado] = useState<EstadoPanel>({ lecturas: {}, umbrales: {} });
+  const [estado, setEstado] = useState<EstadoPanel>(estadoVacio());
   const [conectado, setConectado] = useState(false);
+  const [salud, setSalud] = useState<Salud | null>(null);
+  const [requiereClave, setRequiereClave] = useState(false);
+  const [sesion, setSesion] = useState<SesionOperador | null>(sesionGuardada());
+  const [login, setLogin] = useState<{ motivo?: string } | null>(null);
+  const [vista, setVista] = useState<IdVista>(vistaDeHash());
+  const [pulso, setPulso] = useState(0);
   const [, setTic] = useState(0);
 
   const sincronizar = useCallback(async () => {
-    const e = await api.estado();
-    setEstado(estadoInicial(e.lecturas, e.umbrales));
+    const [e, comandos] = await Promise.all([api.estado(), api.comandos()]);
+    setEstado(estadoInicial({ ...e, comandos }));
+    setPulso((p) => p + 1);
   }, []);
 
   useEffect(() => {
     api.catalogo().then(setCatalogo).catch(console.error);
+    api.sesion().then((s) => {
+      setRequiereClave(s.requiereClave);
+      if (s.requiereClave && !s.sesion) setSesion(null); // token guardado pero ya no válido en el servidor
+    }).catch(console.error);
     const cerrar = conectarEnVivo(
-      (m) => setEstado((e) => aplicarMensaje(e, m)),
+      (m) => {
+        setEstado((e) => aplicarMensaje(e, m));
+        if (m.tipo === 'alerta' || m.tipo === 'comando' || m.tipo === 'notificacion' || m.tipo === 'umbral') setPulso((p) => p + 1);
+      },
       (c) => {
         setConectado(c);
         if (c) sincronizar().catch(console.error); // re-sincroniza tras (re)conectar
       },
     );
+    const leerSalud = () => api.salud().then(setSalud).catch(() => setSalud(null));
+    leerSalud();
+    const relojSalud = setInterval(leerSalud, 10_000);
     const reloj = setInterval(() => setTic((t) => t + 1), 1000);
+    const quitar401 = alRechazarSesion(() => {
+      setSesion(null);
+      setLogin({ motivo: 'Su sesión de operador venció o no es válida. Inicie sesión de nuevo para continuar.' });
+    });
+    const alHash = () => setVista(vistaDeHash());
+    window.addEventListener('hashchange', alHash);
     return () => {
       cerrar();
+      clearInterval(relojSalud);
       clearInterval(reloj);
+      quitar401();
+      window.removeEventListener('hashchange', alHash);
     };
   }, [sincronizar]);
 
-  if (!catalogo) return <p className="cargando">Cargando…</p>;
-
-  return (
-    <div className="pagina">
-      <header className="cabecera">
-        <div>
-          <h1>Monitoreo del vivero</h1>
-          <p className="sub">Sistema de Monitoreo y Control de Vivero · Release 1</p>
-        </div>
-        <span className={`conexion ${conectado ? 'si' : 'no'}`} data-testid="conexion">
-          {conectado ? 'En vivo' : 'Reconectando…'}
-        </span>
-      </header>
-
-      <main className="contenido">
-        <section className="zonas" aria-label="Estado por zona">
-          {catalogo.zonas.map((z) => (
-            <article key={z} className="zona" data-testid={`zona-${z}`}>
-              <h2>Zona {z}</h2>
-              <ul>
-                {catalogo.variables.map((v) => {
-                  const l = estado.lecturas[clave(z, v.codigo)];
-                  const u = estado.umbrales[clave(z, v.codigo)];
-                  return (
-                    <li key={v.codigo} data-testid={`var-${z}-${v.codigo}`}>
-                      <span className="nombre">{v.nombre}</span>
-                      <span className="valor" data-testid={`valor-${z}-${v.codigo}`}>
-                        {l ? l.valor.toFixed(1) : '—'}
-                        <small>{v.unidad}</small>
-                      </span>
-                      <span
-                        className={`estado ${l?.estado ?? 'sin_dato'}`}
-                        data-testid={`estado-${z}-${v.codigo}`}
-                      >
-                        {l ? ETIQUETA_ESTADO[l.estado] : 'Sin datos'}
-                      </span>
-                      <span className="detalle">
-                        {u ? `Umbral ${u.minimo}–${u.maximo} ${v.unidad}` : 'Sin umbral'}
-                        {l ? ` · ${haceCuanto(l.tsDispositivo)}` : ''}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </article>
-          ))}
-        </section>
-
-        <aside className="lateral">
-          <FormularioUmbral catalogo={catalogo} estado={estado} />
-          <Historial catalogo={catalogo} ultimaLectura={estado.lecturas} />
-        </aside>
-      </main>
-    </div>
-  );
-}
-
-function FormularioUmbral({ catalogo, estado }: { catalogo: Catalogo; estado: EstadoPanel }) {
-  const [zona, setZona] = useState(catalogo.zonas[0]);
-  const [variable, setVariable] = useState(catalogo.variables[0].codigo);
-  const [minimo, setMinimo] = useState('');
-  const [maximo, setMaximo] = useState('');
-  const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
-
-  const umbralActual = estado.umbrales[clave(zona, variable)];
+  // Cierra la sesión local al vencer.
   useEffect(() => {
-    setMinimo(umbralActual ? String(umbralActual.minimo) : '');
-    setMaximo(umbralActual ? String(umbralActual.maximo) : '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zona, variable, umbralActual?.actualizado]);
-  useEffect(() => setMensaje(null), [zona, variable]);
+    if (!sesion) return;
+    const ms = Date.parse(sesion.expira) - Date.now();
+    const t = setTimeout(() => {
+      setSesion(null);
+      setLogin({ motivo: 'Su sesión de operador venció. Inicie sesión de nuevo para continuar.' });
+    }, Math.max(0, ms));
+    return () => clearTimeout(t);
+  }, [sesion]);
 
-  const unidad = catalogo.variables.find((v) => v.codigo === variable)?.unidad ?? '';
+  const puedeOperar = !requiereClave || Boolean(sesion);
+  const contexto = useMemo(
+    () => (catalogo ? { catalogo, estado, puedeOperar, pulso, pedirSesion: () => setLogin({}) } : null),
+    [catalogo, estado, puedeOperar, pulso],
+  );
 
-  async function guardar(e: FormEvent) {
-    e.preventDefault();
-    const error = validarUmbral(minimo, maximo);
-    if (error) return setMensaje({ tipo: 'error', texto: error });
+  if (!catalogo || !contexto) return <p className="cargando">Cargando…</p>;
+  const k = indicadores(estado, catalogo.zonas);
+
+  async function cerrarSesion() {
+    await api.cerrarSesion().catch(() => undefined);
+    setSesion(null);
+  }
+
+  async function alternarParada() {
+    if (!puedeOperar) return setLogin({});
+    if (!estado.parada && !window.confirm('¿Activar la parada de emergencia? Se apagarán todos los actuadores.')) return;
     try {
-      await api.guardarUmbral(zona, variable, Number(minimo), Number(maximo));
-      setMensaje({ tipo: 'ok', texto: `Umbral guardado para zona ${zona}.` });
-    } catch (err) {
-      setMensaje({ tipo: 'error', texto: (err as Error).message });
+      await api.parada(!estado.parada);
+    } catch (e) {
+      window.alert((e as Error).message);
     }
   }
 
   return (
-    <form className="tarjeta" onSubmit={guardar} data-testid="form-umbral">
-      <h3>Configurar umbral</h3>
-      <div className="fila">
-        <label>
-          Zona
-          <select value={zona} onChange={(e) => setZona(e.target.value)} data-testid="umbral-zona">
-            {catalogo.zonas.map((z) => (
-              <option key={z} value={z}>
-                {z}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Variable
-          <select value={variable} onChange={(e) => setVariable(e.target.value)} data-testid="umbral-variable">
-            {catalogo.variables.map((v) => (
-              <option key={v.codigo} value={v.codigo}>
-                {v.nombre}
-              </option>
-            ))}
-          </select>
-        </label>
+    <Contexto.Provider value={contexto}>
+      <div className="aplicacion">
+        <header className="barra">
+          <div className="marca">
+            <span className="logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22">
+                <path d="M12 21c-4-3-7-6.5-7-10.5A7 7 0 0 1 12 3a7 7 0 0 1 7 7.5C19 14.5 16 18 12 21z" fill="#8fd19e" />
+                <path d="M12 20V9M12 13l-3-2M12 11l3-2" stroke="#1f4d33" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              </svg>
+            </span>
+            <div>
+              <h1>SMV · Vivero</h1>
+              <p>Monitoreo y control · Release 2</p>
+            </div>
+          </div>
+          <div className="barra-acciones">
+            <span className={`conexion ${conectado ? 'si' : 'no'}`} data-testid="conexion">
+              {conectado ? 'En vivo' : 'Reconectando…'}
+            </span>
+            {requiereClave ? (
+              sesion ? (
+                <div className="operador" data-testid="operador">
+                  <span className="operador-punto" aria-hidden="true" />
+                  <span>
+                    <strong data-testid="operador-nombre">{sesion.nombre}</strong>
+                    <small>Operador · vence en {tiempoRestante(sesion.expira)}</small>
+                  </span>
+                  <button type="button" className="enlace" onClick={cerrarSesion} data-testid="cerrar-sesion">
+                    Cerrar sesión
+                  </button>
+                </div>
+              ) : (
+                <div className="operador consulta">
+                  <span>
+                    <strong>Modo consulta</strong>
+                    <small>Solo lectura</small>
+                  </span>
+                  <button type="button" className="claro" onClick={() => setLogin({})} data-testid="iniciar-sesion">
+                    Iniciar sesión
+                  </button>
+                </div>
+              )
+            ) : (
+              <div className="operador abierto" title="No hay clave de operador configurada (TOKEN_OPERADOR)">
+                <span>
+                  <strong>Acceso abierto</strong>
+                  <small>Sin clave de operador</small>
+                </span>
+              </div>
+            )}
+            <button type="button" className={`parada ${estado.parada ? 'activa' : ''}`} onClick={alternarParada} data-testid="parada">
+              {estado.parada ? 'Liberar parada' : 'Parada de emergencia'}
+            </button>
+          </div>
+        </header>
+
+        <nav className="pestanas" aria-label="Secciones">
+          {VISTAS.map((v) => (
+            <a
+              key={v.id}
+              href={`#/${v.id}`}
+              className={vista === v.id ? 'activa' : ''}
+              aria-current={vista === v.id ? 'page' : undefined}
+              data-testid={`nav-${v.id}`}
+            >
+              {v.nombre}
+              {v.id === 'alertas' && k.alertasAbiertas > 0 && <span className="contador">{k.alertasAbiertas}</span>}
+            </a>
+          ))}
+        </nav>
+
+        {estado.parada && (
+          <div className="banda-parada" role="alert" data-testid="banda-parada">
+            Parada de emergencia activa: todos los actuadores están apagados y no se permiten encendidos.
+          </div>
+        )}
+
+        <section className="indicadores" aria-label="Indicadores">
+          <Indicador titulo="Zonas en línea" valor={`${k.zonasEnLinea} / ${k.zonas}`} tono={k.zonasEnLinea === k.zonas ? 'verde' : 'rojo'} />
+          <Indicador
+            titulo="Alertas abiertas"
+            valor={String(k.alertasAbiertas)}
+            detalle={k.alertasAbiertas ? `${k.alertasCriticas} críticas · ${k.sinReconocer} sin reconocer` : 'Todo en rango'}
+            tono={k.alertasCriticas ? 'rojo' : k.alertasAbiertas ? 'ambar' : 'verde'}
+            testid="ind-alertas"
+          />
+          <Indicador
+            titulo="Actuadores encendidos"
+            valor={`${k.actuadoresEncendidos} / ${k.actuadores}`}
+            detalle={k.enManual ? `${k.enManual} en modo manual` : 'Todos en automático'}
+            tono={k.actuadoresEncendidos ? 'azul' : 'gris'}
+          />
+          <Indicador
+            titulo="Lecturas almacenadas"
+            valor={salud ? salud.lecturasAlmacenadas.toLocaleString('es-SV') : '—'}
+            detalle={salud ? `${salud.ingesta.duplicadas} duplicadas descartadas` : ''}
+            tono="gris"
+          />
+          <Indicador
+            titulo="Broker MQTT"
+            valor={salud ? (salud.broker === 'conectado' ? 'Conectado' : 'Desconectado') : '—'}
+            tono={salud?.broker === 'conectado' ? 'verde' : 'rojo'}
+          />
+        </section>
+
+        <main className="contenido-vista">
+          {vista === 'resumen' && <VistaResumen />}
+          {vista === 'alertas' && <VistaAlertas />}
+          {vista === 'actuadores' && <VistaActuadores />}
+          {vista === 'buzon' && <VistaBuzon />}
+          {vista === 'configuracion' && <VistaConfiguracion />}
+          {vista === 'auditoria' && <VistaAuditoria requiereClave={requiereClave} />}
+        </main>
+
+        <footer className="pie">
+          SMV · Proyecto 2 · IGF115 · {requiereClave ? 'Acceso protegido por sesión de operador' : 'Acceso abierto'}
+          {salud ? ` · v${salud.version}` : ''}
+        </footer>
+
+        {login && (
+          <InicioSesion
+            motivo={login.motivo}
+            alEntrar={(s) => {
+              setSesion(s);
+              setLogin(null);
+            }}
+            alCerrar={() => setLogin(null)}
+          />
+        )}
       </div>
-      <div className="fila">
-        <label>
-          Mínimo ({unidad})
-          <input inputMode="decimal" value={minimo} onChange={(e) => setMinimo(e.target.value)} data-testid="umbral-min" />
-        </label>
-        <label>
-          Máximo ({unidad})
-          <input inputMode="decimal" value={maximo} onChange={(e) => setMaximo(e.target.value)} data-testid="umbral-max" />
-        </label>
-      </div>
-      <button type="submit" data-testid="umbral-guardar">
-        Guardar umbral
-      </button>
-      {mensaje && (
-        <p className={`aviso ${mensaje.tipo}`} role="status" data-testid="umbral-mensaje">
-          {mensaje.texto}
-        </p>
-      )}
-    </form>
+    </Contexto.Provider>
   );
 }
 
-function Historial({ catalogo, ultimaLectura }: { catalogo: Catalogo; ultimaLectura: EstadoPanel['lecturas'] }) {
-  const [zona, setZona] = useState(catalogo.zonas[0]);
-  const [variable, setVariable] = useState(catalogo.variables[0].codigo);
-  const [filas, setFilas] = useState<LecturaPanel[]>([]);
-  const ultima = ultimaLectura[clave(zona, variable)];
-
-  useEffect(() => {
-    api.historial(zona, variable, 8).then(setFilas).catch(console.error);
-  }, [zona, variable, ultima?.seq]);
-
+function Indicador({ titulo, valor, detalle, tono, testid }: { titulo: string; valor: string; detalle?: string; tono: string; testid?: string }) {
   return (
-    <section className="tarjeta" data-testid="historial">
-      <h3>Historial reciente</h3>
-      <div className="fila">
-        <select value={zona} onChange={(e) => setZona(e.target.value)} aria-label="Zona del historial">
-          {catalogo.zonas.map((z) => (
-            <option key={z}>{z}</option>
-          ))}
-        </select>
-        <select value={variable} onChange={(e) => setVariable(e.target.value)} aria-label="Variable del historial">
-          {catalogo.variables.map((v) => (
-            <option key={v.codigo} value={v.codigo}>
-              {v.nombre}
-            </option>
-          ))}
-        </select>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>Hora</th>
-            <th>Valor</th>
-            <th>Seq</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filas.map((f) => (
-            <tr key={`${f.dispositivo}-${f.seq}`}>
-              <td>{new Date(f.tsDispositivo).toLocaleTimeString()}</td>
-              <td>
-                {f.valor.toFixed(1)} {f.unidad}
-              </td>
-              <td>{f.seq}</td>
-            </tr>
-          ))}
-          {filas.length === 0 && (
-            <tr>
-              <td colSpan={3}>Sin lecturas todavía.</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </section>
+    <div className={`indicador ${tono}`} data-testid={testid}>
+      <span className="ind-titulo">{titulo}</span>
+      <span className="ind-valor">{valor}</span>
+      {detalle && <span className="ind-detalle">{detalle}</span>}
+    </div>
   );
 }

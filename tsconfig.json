@@ -10,5 +10,5 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "pruebas/**/*.ts"]
+  "include": ["src/**/*.ts", "pruebas/**/*.ts", "scripts/**/*.ts"]
 }

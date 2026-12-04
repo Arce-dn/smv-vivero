@@ -1,0 +1,46 @@
+SMV — Verificación de requisitos arquitectónicamente significativos (Release 2)
+Entorno: Mosquitto 2.0.18 con usuarios y ACL, PostgreSQL 16, servicio central, simulador (zonas A, B, C) y
+consumidor webhook ejecutados como procesos en un mismo equipo (red local). Base de datos nueva creada por el
+servicio central al arrancar (migración idempotente).
+
+Verificación de ASR — 2026-12-02T03:50:13.517Z
+API: http://127.0.0.1:3100 · Broker: mqtt://127.0.0.1:1883
+
+ASR-1 — Oportunidad de las alertas (sensor publica → alerta en el panel por WebSocket)
+  Muestras: 10; mínima 5 ms; mediana 7 ms; máxima 10 ms
+  Criterio (≤ 5000 ms en red local): CUMPLE
+
+ASR-2 — Confiabilidad de ingesta
+  Sensores simulados: 20; intervalo: 5000 ms; ciclos: 120; duración real: 603 s
+  Lecturas únicas enviadas: 2400; duplicados inyectados (QoS 1): 250
+  Lecturas persistidas: 2400 (100.00 %); filas duplicadas en BD: 0
+  Criterio (≥ 99 % persistidas, sin duplicados): CUMPLE
+
+ASR-3 — Tolerancia a fallas de red (store & forward)
+  Procedimiento: con el simulador publicando cada 5 s, se detuvo el broker durante 20 s y se reinició.
+  Resultado: los nodos retuvieron las lecturas en su búfer local ("lecturas en búfer local" en el registro del
+  simulador) y las reenviaron al reconectar. En la ventana de 50 s alrededor del corte, A-hum, B-temp y C-suelo
+  tienen 10 de 10 lecturas con seq consecutivos (sin huecos).
+  Además, la caída de un nodo publica su última voluntad "offline" y genera una alerta crítica que se resuelve
+  al volver "online" (prueba de integración y CA-06.7).
+  Criterio (todas las lecturas retenidas llegan al reconectar): CUMPLE
+
+ASR-7 — Degradación controlada
+  Procedimiento 1: sin ningún panel conectado, la ingesta, las reglas y la actuación siguen operando
+  (CA-03.5 y pruebas de HU-05 a HU-08, que no abren navegador).
+  Procedimiento 2: se detuvo el servicio central durante 25 s con el simulador activo y se reinició.
+  Hallazgo: en el primer intento se perdieron 4 de 9 lecturas por sensor; el broker sí las retenía (sesión
+  persistente, QoS 1), pero llegaban antes de que los módulos se suscribieran. Se corrigió BusMqtt para guardar
+  esos mensajes y entregarlos al suscribirse, y se agregó una prueba de integración.
+  Resultado tras la corrección: 8 de 8 lecturas por sensor (seq consecutivos), 63 recibidas y 0 descartadas.
+  Criterio (la caída de un componente no interrumpe el resto ni pierde datos): CUMPLE
+
+ASR-4 — Seguridad de actuación: CA-07.4, CA-07.5, CA-07.8, CA-08.2, CA-08.4, pruebas unitarias de interlocks y
+  prueba de integración "HU-08 (ASR-4)". Todas las órdenes fuera de límites se rechazan y quedan registradas. CUMPLE
+ASR-5 — Extensibilidad: prueba unitaria "acepta una variable nueva agregada solo por configuración (ASR-5)";
+  el catálogo, los umbrales y las reglas son datos. CUMPLE
+ASR-6 — Modificabilidad de canales: prueba unitaria "ASR-6: se agrega un canal nuevo registrando un adaptador,
+  sin modificar el emisor". CUMPLE
+ASR-8 — Desplegabilidad: docker-compose.yml validado con "docker compose config"; la ejecución completa con
+  "docker compose up --build" en un equipo limpio debe repetirse en el equipo de laboratorio (en el entorno de
+  esta verificación no había demonio de Docker disponible).

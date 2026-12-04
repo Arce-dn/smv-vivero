@@ -1,0 +1,27 @@
+# ACL del broker (principio de mínimo privilegio por dispositivo).
+
+# Servicio central: lee lecturas, estados y disponibilidad; publica comandos.
+user servicio-central
+topic read vivero/+/+/lectura
+topic read vivero/+/+/estado
+topic read vivero/+/disponibilidad
+topic write vivero/+/+/comando
+
+# Nodos de campo: cada uno publica solo en su zona y recibe solo sus comandos.
+user nodo-A
+topic write vivero/A/+/lectura
+topic write vivero/A/+/estado
+topic read vivero/A/+/comando
+topic write vivero/nodo-A/disponibilidad
+
+user nodo-B
+topic write vivero/B/+/lectura
+topic write vivero/B/+/estado
+topic read vivero/B/+/comando
+topic write vivero/nodo-B/disponibilidad
+
+user nodo-C
+topic write vivero/C/+/lectura
+topic write vivero/C/+/estado
+topic read vivero/C/+/comando
+topic write vivero/nodo-C/disponibilidad

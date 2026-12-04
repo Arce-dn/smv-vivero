@@ -1,7 +1,7 @@
 {
   "name": "smv-vivero",
-  "version": "1.0.0",
-  "description": "Sistema de Monitoreo y Control de Vivero (SMV) — Release 1 (HU-01 a HU-04)",
+  "version": "2.0.0",
+  "description": "Sistema de Monitoreo y Control de Vivero (SMV) — Release 2 (HU-01 a HU-08)",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,10 @@
     "test:e2e": "npm run build:panel && node --import tsx --test \"pruebas/e2e/**/*.test.ts\"",
     "demo": "npm run build:panel && tsx src/central/demo.ts",
     "start": "node dist/central/main.js",
-    "simulador": "node dist/simulador/main.js"
+    "simulador": "node dist/simulador/main.js",
+    "consumidor": "node dist/consumidor/main.js",
+    "verificar:asr": "tsx scripts/verificar-asr.ts",
+    "capturas": "npm run build:panel && tsx scripts/capturas-panel.ts evidencias"
   },
   "dependencies": {
     "mqtt": "^5.10.0",
